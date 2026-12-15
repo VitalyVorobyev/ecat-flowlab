@@ -25,7 +25,7 @@ ethercrab = { version = "0.7.1", default-features = false, features = ["std"], o
 async-io = { version = "2", optional = true }
 
 # macOS: FlowLab drives EtherCrab's frames through its own BPF socket (see `hardware`).
-[target.'cfg(target_os = "macos")'.dependencies]
+[target.'cfg(any(target_os = "macos", windows))'.dependencies]
 pnet_datalink = { workspace = true, optional = true }
 
 [dev-dependencies]
