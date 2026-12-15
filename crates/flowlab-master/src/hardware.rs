@@ -180,7 +180,7 @@ fn protocols(word: u16) -> Vec<String> {
 }
 
 /// EtherCrab's own TX/RX task on its own thread (Linux: raw socket; Windows: Npcap).
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows)))]
 fn start_ethercrab(
     interface: &str,
     tx: ethercrab::PduTx<'static>,
@@ -226,7 +226,7 @@ fn start_ethercrab(
 /// address, so EtherCrab takes its own frame, which BPF also delivers, for the answer. Here a
 /// frame goes to EtherCrab only if bit 1 of its source MAC is set: an ESC sets it, so the frame
 /// has passed a slave.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 mod bpf {
     use std::time::Duration;
 
@@ -246,6 +246,10 @@ mod bpf {
             Ok(_) => return Err(MasterError::Bus(format!("{interface}: not an Ethernet channel"))),
             Err(e) => return Err(MasterError::Bus(format!("cannot open {interface}: {e}"))),
         };
+        // The send can return after the reply arrived (Npcap); the RX thread takes this lock so it
+        // only claims a frame once EtherCrab marked it Sent.
+        let send_lock = std::sync::Arc::new(std::sync::Mutex::new(()));
+        let rx_lock = send_lock.clone();
         let name = interface.to_owned();
         std::thread::Builder::new()
             .name("ethercrab-tx".into())
@@ -253,6 +257,7 @@ mod bpf {
                 futures_lite::future::block_on(futures_lite::future::poll_fn(|cx| {
                     tx.replace_waker(cx.waker());
                     while let Some(frame) = tx.next_sendable_frame() {
+                        let _guard = send_lock.lock().unwrap_or_else(|e| e.into_inner());
                         let sent = frame.send_blocking(|data| match out.send_to(data, None) {
                             Some(Ok(())) => Ok(data.len()),
                             _ => Err(ethercrab::error::Error::SendFrame),
@@ -273,6 +278,7 @@ mod bpf {
                     match inp.next() {
                         Ok(f) => {
                             if f.len() > 14 && f[12..14] == [0x88, 0xA4] && f[6] & 0x02 != 0 {
+                                let _guard = rx_lock.lock().unwrap_or_else(|e| e.into_inner());
                                 let _ = rx.receive_frame(f);
                             }
                         }
@@ -298,9 +304,9 @@ impl Session {
         let interface = segment.interface();
         let (tx, rx, pdu_loop) =
             PDU_STORAGE.try_split().map_err(|_| MasterError::Invalid("one EtherCrab session per process".into()))?;
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", windows))]
         bpf::start(interface, tx, rx)?;
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(any(target_os = "macos", windows)))]
         start_ethercrab(interface, tx, rx)?;
         Ok(Self::with_loop(pdu_loop, interface, o))
     }
