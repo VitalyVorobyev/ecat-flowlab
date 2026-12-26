@@ -170,13 +170,15 @@ experiment can answer them.
   results are never lab inputs; it answers whole frames after receiving them, where an ESC
   processes them on the fly; an EoE send starts a fixed time after PRE-OP, after the master's
   CoE configuration, so a receive's duration includes that wait.
-- **ADR-039 On macOS, FlowLab moves EtherCrab's frames.** EtherCrab's macOS socket tells its own
+- **ADR-039 On macOS and Windows, FlowLab moves EtherCrab's frames.** EtherCrab's macOS socket tells its own
   frames (which BPF also delivers) from answers by the interface's MAC, read through
   `getifaddrs`; for a USB adapter (AX88179B) that read returns `02:00:00:00:00:00`, so EtherCrab
   took its own frame for the answer with WKC 0 and found no slaves. `Session::open` on macOS
   therefore drives EtherCrab's `PduTx`/`PduRx` itself on a `pnet_datalink` BPF socket and passes
   on only EtherCAT frames with bit 1 of the source MAC set, the bit an ESC sets (SOEM filters
-  the same way). Linux and Windows keep EtherCrab's own tasks. Consequence: on macOS a master
+  the same way). Windows uses the same threads and the same filter on an Npcap channel; there
+  the answer can arrive before the send call returns, so a lock lets EtherCrab take a frame only
+  after it has marked it as sent. Linux keeps EtherCrab's own task. Consequence: on both a master
   needs at least one slave between its frames and their return, as on any EtherCAT segment.
 
 - **ADR-040 EoE gateway with its own TCP/IP stack and port forwards.** `flowlab master

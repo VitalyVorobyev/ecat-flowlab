@@ -17,8 +17,8 @@ questions that real captures should answer.
   [design decisions](decisions.md). From macOS it has run against an EK1100 (scan, a cyclic
   run), against the [emulated slave](../guide/slave.md) on a cable and behind the EK1100 (scan,
   a cyclic run, FoE, CoE and EoE both ways), and against a LAN9252 slave behind an EK1100 and
-  EK1122 (scan, CoE, EoE both ways, the gateway); EtherCrab's Linux socket and Npcap have not
-  run yet.
+  EK1122 (scan, CoE, EoE both ways, the gateway); EtherCrab's Linux socket has not
+  run yet, and no Windows run is recorded here.
 - That LAN9252 slave does not reach SAFE-OP under EtherCrab (`run`, `transfer --op`: state
   transition timeout). Read its AL status code after the attempt and EtherCrab's PDO mapping
   over CoE, then run `run` and `transfer --op` there.

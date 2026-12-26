@@ -66,8 +66,8 @@ the cargo feature `hardware`, EtherCrab on a network interface ([ADR-036](decisi
   its flags onto `SegmentCheck`.
 - **Hardware** (`hardware` module): `Session::open(&QuietSegment, &SessionOptions)` splits EtherCrab's static PDU storage (one
   session per process), starts the TX/RX thread (`tx_rx_task` on a raw socket under Linux,
-  `tx_rx_task_blocking` with Npcap on Windows; on macOS FlowLab's own pair of threads on a
-  `pnet_datalink` BPF socket, which hand EtherCrab only frames with bit 1 of the source MAC set,
+  on macOS and Windows FlowLab's own pair of threads on a
+  `pnet_datalink` channel, BPF or Npcap, which hand EtherCrab only frames with bit 1 of the source MAC set,
   because EtherCrab's macOS socket can misread the adapter's MAC and then takes its own frames
   for answers) and creates the `MainDevice` with
   `RetryBehaviour::None` (a lost frame must reach the engine, not be resent behind its back) and

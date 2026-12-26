@@ -11,9 +11,9 @@
 //! through [`ethercrab::Command`], so the engine controls counters, retries and the service
 //! policy, as the simulator does.
 //!
-//! The TX/RX side runs on its own thread: EtherCrab's raw socket on Linux (`CAP_NET_RAW` or
-//! root), Npcap on Windows; on macOS, a BPF socket of `pnet_datalink` (read/write access to
-//! `/dev/bpf*`) that hands EtherCrab only frames that passed an ESC. One [`Session`] per process (EtherCrab's frame
+//! The TX/RX side runs on its own threads: EtherCrab's raw socket on Linux (`CAP_NET_RAW` or
+//! root); on macOS and Windows, a `pnet_datalink` channel (BPF with read/write access to
+//! `/dev/bpf*`, or Npcap) that hands EtherCrab only frames that passed an ESC. One [`Session`] per process (EtherCrab's frame
 //! storage is a static); its thread ends with the process.
 //!
 //! [`Session::in_process`] connects EtherCrab to a function instead of an interface, e.g. the
@@ -21,7 +21,7 @@
 //! in a test.
 //!
 //! A slave whose EEPROM names it FlowLab's emulated ESC
-//! ([`EMULATED_ESC_NAME`](flowlab_core::EMULATED_ESC_NAME)) is software on an ordinary
+//! ([`EMULATED_ESC_NAME`]) is software on an ordinary
 //! Ethernet port; every result that involves it says so in its assumptions.
 //!
 //! Timing is the host's: `std::time::Instant` around each call. It includes the operating
@@ -179,7 +179,7 @@ fn protocols(word: u16) -> Vec<String> {
         .collect()
 }
 
-/// EtherCrab's own TX/RX task on its own thread (Linux: raw socket; Windows: Npcap).
+/// EtherCrab's own TX/RX task on its own thread, on a raw socket (Linux).
 #[cfg(not(any(target_os = "macos", windows)))]
 fn start_ethercrab(
     interface: &str,
@@ -190,26 +190,15 @@ fn start_ethercrab(
     let iface = interface.to_owned();
     std::thread::Builder::new()
         .name("ethercrab-tx-rx".into())
-        .spawn(move || {
-            #[cfg(unix)]
-            match ethercrab::std::tx_rx_task(&iface, tx, rx) {
-                Ok(task) => {
-                    let _ = started.send(Ok(()));
-                    if let Err(e) = async_io::block_on(task) {
-                        tracing::error!("EtherCrab TX/RX on {iface} stopped: {e}");
-                    }
-                }
-                Err(e) => {
-                    let _ = started.send(Err(format!("cannot open {iface}: {e}")));
-                }
-            }
-            #[cfg(windows)]
-            {
+        .spawn(move || match ethercrab::std::tx_rx_task(&iface, tx, rx) {
+            Ok(task) => {
                 let _ = started.send(Ok(()));
-                let cfg = ethercrab::std::TxRxTaskConfig { spinloop: false };
-                if let Err(e) = ethercrab::std::tx_rx_task_blocking(&iface, tx, rx, cfg) {
+                if let Err(e) = async_io::block_on(task) {
                     tracing::error!("EtherCrab TX/RX on {iface} stopped: {e}");
                 }
+            }
+            Err(e) => {
+                let _ = started.send(Err(format!("cannot open {iface}: {e}")));
             }
         })
         .map_err(|e| MasterError::Bus(format!("cannot start the TX/RX thread: {e}")))?;
@@ -219,7 +208,7 @@ fn start_ethercrab(
         .map_err(MasterError::Bus)
 }
 
-/// macOS: EtherCrab's frames through a BPF socket of `pnet_datalink`.
+/// macOS and Windows: EtherCrab's frames through a `pnet_datalink` channel (BPF, Npcap).
 ///
 /// EtherCrab's own macOS socket tells its frames from the slaves' by the interface's MAC
 /// address, which it reads through `getifaddrs`; for some adapters that read returns a wrong
@@ -227,7 +216,7 @@ fn start_ethercrab(
 /// frame goes to EtherCrab only if bit 1 of its source MAC is set: an ESC sets it, so the frame
 /// has passed a slave.
 #[cfg(any(target_os = "macos", windows))]
-mod bpf {
+mod datalink {
     use std::time::Duration;
 
     use ethercrab::{PduRx, PduTx};
@@ -305,7 +294,7 @@ impl Session {
         let (tx, rx, pdu_loop) =
             PDU_STORAGE.try_split().map_err(|_| MasterError::Invalid("one EtherCrab session per process".into()))?;
         #[cfg(any(target_os = "macos", windows))]
-        bpf::start(interface, tx, rx)?;
+        datalink::start(interface, tx, rx)?;
         #[cfg(not(any(target_os = "macos", windows)))]
         start_ethercrab(interface, tx, rx)?;
         Ok(Self::with_loop(pdu_loop, interface, o))

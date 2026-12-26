@@ -38,6 +38,9 @@ jobs:
           cargo clippy -p flowlab-cli --features master,slave -- -D warnings
           cargo clippy -p flowlab-master -p flowlab-slave --all-features --all-targets -- -D warnings
           cargo test -p flowlab-master --features hardware
+      - name: Lab master compiles on Windows (linking it needs the Npcap SDK)
+        if: runner.os == 'Windows'
+        run: cargo clippy -p flowlab-master -p flowlab-cli --features flowlab-master/hardware,flowlab-cli/master -- -D warnings
       - name: Generated UI types are up to date
         run: git diff --exit-code -- ui/src/api/gen
       - name: Synthetic capture round trip
