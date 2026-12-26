@@ -11,7 +11,9 @@ use std::time::{Duration, Instant};
 use flowlab_core::{EMULATED_ESC_ASSUMPTION, EMULATED_ESC_NAME};
 use flowlab_mailbox::msg::udp_payload;
 use flowlab_master::hardware::{Session, SessionOptions};
-use flowlab_master::{EoeAddresses, MailboxLayout, Payload, TransferJob, TransferOptions, TransferProtocol};
+use flowlab_master::{
+    CycleRecord, EoeAddresses, MailboxLayout, Payload, RunResult, TransferJob, TransferOptions, TransferProtocol,
+};
 use flowlab_slave::{EmulatedSlave, SETTING_MAILBOX_BYTES, SlaveConfig};
 
 fn pattern(n: usize, seed: u8) -> Vec<u8> {
@@ -30,6 +32,27 @@ fn job(protocol: TransferProtocol, payload: Payload) -> TransferJob {
 
 fn receive(expected: &[u8]) -> Payload {
     Payload::Receive { expected_bytes: Some(expected.len() as u64), expected_sha256: Some(sha256(expected)) }
+}
+
+/// Every planned cycle ran, except those that had already passed when the one before ended. How
+/// many are skipped depends on how busy the machine is; which ones follows from the records.
+fn check_cycles_follow_the_plan(r: &RunResult, planned: u64) {
+    let records = &r.cycle_records;
+    assert!(!r.cycle_records_truncated);
+    assert_eq!(records.len() as u64, r.timing.cycles);
+    assert_eq!(records[0].index, 0);
+    // The first cycle that can start after a cycle ended.
+    let next = |c: &CycleRecord| (c.index + 1).max(((c.start_ns + c.busy_ns) / r.cycle_time_ns) as u64);
+    for pair in records.windows(2) {
+        assert_eq!(pair[1].index, next(&pair[0]), "cycle after {:?}", pair[0]);
+    }
+    for c in records {
+        assert!(c.late_ns >= 0.0, "started early: {c:?}");
+        assert!(c.index < planned, "not planned: {c:?}");
+    }
+    let end = next(records.last().unwrap());
+    assert!(end >= planned, "stopped before cycle {end} of {planned}");
+    assert_eq!(r.timing.cycles + r.timing.skipped_cycles, end);
 }
 
 #[test]
@@ -62,7 +85,7 @@ fn scan_run_and_transfers_against_the_emulated_slave() {
     assert_eq!((r.slaves, r.process_image_bytes, r.expected_wkc), (1, 8, 3));
     assert_eq!((r.wkc_mismatches, r.lost_frames), (0, 0));
     assert_eq!(r.final_states, ["PREOP"]);
-    assert!(r.timing.cycles >= 100, "{} cycles", r.timing.cycles);
+    check_cycles_follow_the_plan(&r, 200);
     assert!(r.meta.assumptions.iter().any(|a| a == EMULATED_ESC_ASSUMPTION));
 
     let o = TransferOptions::default();
